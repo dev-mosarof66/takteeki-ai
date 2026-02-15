@@ -1,0 +1,17 @@
+# Non-essential files for Docker image
+venv/
+.git/
+.gitignore
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.db
+.sqlite3
+.env
+Dockerfile
+docker-compose.yml
+README.md
+test_api.py
+run_ai_agent.ipynb
+images/

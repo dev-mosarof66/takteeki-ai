@@ -1,0 +1,26 @@
+# Docker Compose for Kaizen AI Agent (GPU Enabled)
+
+services:
+  ai-agent:
+    build: .
+    container_name: ai-agent
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./football_analysis:/app/football_analysis
+    # GPU support disabled for macOS compatibility
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [ gpu ]
+    restart: unless-stopped
+
+networks:
+  default:
+    name: ai-agent-network
