@@ -11,14 +11,13 @@ services:
     volumes:
       - ./data:/app/data
       - ./football_analysis:/app/football_analysis
-    # GPU support disabled for macOS compatibility
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [ gpu ]
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [ gpu ]
     restart: unless-stopped
 
 networks:
