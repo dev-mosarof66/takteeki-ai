@@ -37,6 +37,16 @@ logs/
 *.xlsx
 !data/uploads/.gitkeep
 
+# Large media files (exceed GitHub's 100MB limit)
+*.mp4
+*.webm
+*.avi
+*.mov
+*.mkv
+data/outputs/
+data/uploads/temp_tracking/
+data/uploads/temp_metrics/
+
 # Distribution / packaging
 build/
 dist/

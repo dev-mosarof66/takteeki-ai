@@ -256,6 +256,8 @@ class PassEvent:
         """
         if Player.have_same_id(start_player, end_player):
             return False
+        if start_player.team is None or end_player.team is None:
+            return False
         if start_player.team != end_player.team:
             return False
 
