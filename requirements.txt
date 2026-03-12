@@ -1,25 +1,61 @@
+# ============================================================
+# TAKTEEKIAI-AI — Python Dependencies
+# ============================================================
+
+# --- FastAPI / Server ---
 fastapi>=0.128.0
 uvicorn[standard]>=0.40.0
-pydantic-ai[openai]>=1.39.0
-python-dotenv>=1.2.0
-websockets>=15.0.0
 python-multipart>=0.0.21
-pandas==2.1.4
-openpyxl==3.1.2
+websockets>=15.0.0
+
+# --- AI / LLM ---
+pydantic-ai[openai]>=1.39.0
+openai>=1.0.0
+
+# --- YOLOv8 (ultralytics) ---
+ultralytics>=8.0.0
+
+# --- Supervision (ByteTrack, Detections, KeyPoints, Visualizers) ---
+supervision>=0.24.0
+
+# --- SigLIP (HuggingFace Transformers) ---
+transformers>=4.40.0
+accelerate>=0.26.0
+
+# --- PyTorch (GPU CUDA 12.1 wheels installed separately in Dockerfile) ---
+# torch and torchvision are installed via pip index in Dockerfile
+
+# --- Embeddings / Clustering ---
+umap-learn>=0.5.6
+scikit-learn>=1.3.0
+
+# --- Roboflow Sports (ViewTransformer, SoccerPitchConfiguration, annotators) ---
+# Install from GitHub since not on PyPI
+# See Dockerfile: pip install git+https://github.com/roboflow/sports.git
+
+# --- Vision / Image ---
+opencv-python-headless>=4.8.0
+Pillow>=10.0.0
+numpy>=1.26.0
+
+# --- Data ---
+pandas>=2.1.0
+openpyxl>=3.1.2
+
+# --- Plotting ---
+matplotlib>=3.7.0
+seaborn>=0.12.0
+plotly>=5.18.0
+
+# --- Utilities ---
+python-dotenv>=1.2.0
 pydantic>=2.10.0,<3.0.0
 pydantic-settings>=2.1.0
 httpx>=0.24.0
-openai>=1.0.0
-norfair[video]
-numpy
-Pillow
-matplotlib==3.6.1
-PyYAML>=6.0.2
-tqdm==4.64.1
-seaborn==0.12.0
-ipython==8.5.0
-ultralytics
-colorama==0.4.5
 requests>=2.32.2
+PyYAML>=6.0.2
+tqdm>=4.64.0
+colorama>=0.4.5
+more-itertools>=10.0.0
+ipython>=8.5.0
 pyngrok
-uvicorn

@@ -1,17 +1,36 @@
 # Non-essential files for Docker image
 venv/
+.venv/
 .git/
 .gitignore
 __pycache__/
 *.pyc
 *.pyo
 *.pyd
-.db
-.sqlite3
+*.sqlite3
+*.db
+
+# Secrets — never bake into image, use env_file
 .env
+.env.*
+
+# Large model files — mounted as volumes in docker-compose
+yolov5x.pt
+*.zip
+
+# Dev/test artifacts
 Dockerfile
 docker-compose.yml
 README.md
 test_api.py
 run_ai_agent.ipynb
 images/
+data/outputs/
+data/uploads/
+.cache/
+.config/
+
+# IDE
+.vscode/
+.idea/
+.cursor/

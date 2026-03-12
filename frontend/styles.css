@@ -502,37 +502,42 @@ body {
 }
 
 .football-results-container {
-    display: grid;
-    grid-template-columns: 1fr 300px;
+    display: flex;
+    flex-direction: column;
     gap: 20px;
     margin-top: 20px;
     position: relative;
-    min-height: 400px;
 }
 
 .video-view-card {
     background: #000;
     border-radius: 16px;
     overflow: hidden;
-    grid-column: 1 / 2;
-    margin-bottom: 20px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+    width: 100%;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.18);
     border: 1px solid var(--border-color);
 }
 
 .video-view-card video {
     width: 100%;
-    height: auto;
     display: block;
+    object-fit: contain;
+    background: #000;
 }
 
 /* CSS for pitch canvas removed */
 
 .stats-sidebar {
     display: flex;
-    flex-direction: column;
-    gap: 12px;
-    overflow-y: auto;
+    flex-direction: row;
+    gap: 16px;
+    flex-wrap: wrap;
+    overflow-y: visible;
+}
+
+.stats-sidebar .stat-card {
+    flex: 1;
+    min-width: 200px;
 }
 
 .stat-card {

@@ -1,24 +1,45 @@
-# Docker Compose for Kaizen AI Agent (GPU Enabled)
+# ============================================================
+# TAKTEEKIAI-AI — Docker Compose
+# YOLOv8 + Supervision + SigLIP + GPU
+# ============================================================
 
 services:
   ai-agent:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: takteekiai-ai:latest
     container_name: ai-agent
     ports:
       - "8000:8000"
     env_file:
       - .env
     volumes:
+      # Persist uploads and outputs across restarts
       - ./data:/app/data
-      - ./football_analysis:/app/football_analysis
+      # Large YOLO model weight (174MB) — mount instead of baking into image
+      - ./yolov5x.pt:/app/yolov5x.pt:ro
+      # HuggingFace model cache (SigLIP downloads ~1.7GB on first run)
+      # Persist so it's not re-downloaded every container restart
+      - huggingface_cache:/app/.cache/huggingface
     deploy:
       resources:
         reservations:
           devices:
             - driver: nvidia
               count: all
-              capabilities: [ gpu ]
+              capabilities: [gpu]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/"]
+      interval: 30s
+      timeout: 15s
+      retries: 5
+      start_period: 120s   # SigLIP model download takes time on first run
+
+volumes:
+  huggingface_cache:
+    driver: local
 
 networks:
   default:

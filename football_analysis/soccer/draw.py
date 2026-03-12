@@ -3,7 +3,7 @@ from __future__ import annotations
 from math import sqrt
 from typing import List, Optional
 
-import norfair
+from ..inference.supervision_inference import Detection
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
@@ -131,7 +131,7 @@ class Draw:
 
     @staticmethod
     def draw_detection(
-        detection: norfair.Detection,
+        detection: Detection,
         img: Image.Image,
         confidence: bool = False,
         id: bool = False,
@@ -142,7 +142,7 @@ class Draw:
 
         Parameters
         ----------
-        detection : norfair.Detection
+        detection : Detection
             Detection to draw
         img : Image.Image
             Image.Image
@@ -211,15 +211,15 @@ class Draw:
 
     @staticmethod
     def draw_pointer(
-        detection: norfair.Detection, img: Image, color: tuple = (0, 255, 0)
+        detection: Detection, img: Image, color: tuple = (0, 255, 0)
     ) -> Image.Image:
         """
 
-        Draw a pointer on the image from a norfair.Detection bounding box
+        Draw a pointer on the image from a Detection bounding box
 
         Parameters
         ----------
-        detection : norfair.Detection
+        detection : Detection
             Detection to draw
         img : Image.Image
             Image.Image
@@ -558,12 +558,12 @@ class AbsolutePath:
 
     def center(self, points: np.ndarray) -> tuple:
         """
-        Get the center of a Norfair Bounding Box Detection point
+        Get the center of a Bounding Box Detection point
 
         Parameters
         ----------
         points : np.ndarray
-            Norfair Bounding Box Detection point
+            Bounding Box Detection point
 
         Returns
         -------

@@ -3,7 +3,8 @@ from typing import List
 
 import numpy as np
 import PIL
-from norfair import Detection
+from .team import Team
+from ..inference.supervision_inference import Detection
 
 from .ball import Ball
 from .draw import Draw

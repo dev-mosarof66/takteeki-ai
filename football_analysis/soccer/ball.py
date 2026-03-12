@@ -1,19 +1,19 @@
 import cv2
-import norfair
 import numpy as np
+from ..inference.supervision_inference import Detection
 
 from .draw import Draw
 
 
 class Ball:
-    def __init__(self, detection: norfair.Detection):
+    def __init__(self, detection: Detection):
         """
         Initialize Ball
 
         Parameters
         ----------
-        detection : norfair.Detection
-            norfair.Detection containing the ball
+        detection : Detection
+            Detection containing the ball
         """
         self.detection = detection
         self.color = None

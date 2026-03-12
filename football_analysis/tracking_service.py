@@ -3,24 +3,33 @@ import os
 import shutil
 import subprocess
 import cv2
+import torch
 import numpy as np
 import PIL.Image
 from pathlib import Path
-from norfair import Tracker, Video
-from norfair.camera_motion import MotionEstimator
-from norfair.distances import mean_euclidean
+import supervision as sv
+from .inference.supervision_inference import SupervisionDetector, PitchDetector, Detection
+from .inference.team_classifier_siglip import SigLIPTeamClassifier
 
-from .inference import Converter, HSVClassifier, InertiaClassifier, YoloV5
-from .run_utils import (
-    get_ball_detections,
-    get_main_ball,
-    get_player_detections,
-    update_motion_estimator,
-)
+from .inference import Converter
+from .run_utils import get_main_ball
 from .soccer import Match, Player, Team
 from .soccer.pass_event import Pass
-from .auto_calibrate import auto_calibrate
 from .tactical_view import TacticalViewProjector
+
+# For advanced visualizations from football_ai.py
+from sports.common.view import ViewTransformer
+from sports.configs.soccer import SoccerPitchConfiguration
+from sports.annotators.soccer import (
+    draw_pitch,
+    draw_points_on_pitch,
+    draw_pitch_voronoi_diagram,
+    draw_paths_on_pitch
+)
+from collections import deque
+
+# ─── Detect GPU once at module load ─────────────────────────────────────────
+DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 def make_serializable(obj):
     """Recursively convert NumPy types to standard Python types for JSON serialization."""
@@ -41,15 +50,25 @@ def make_serializable(obj):
 logger = logging.getLogger(__name__)
 
 class TrackingService:
-    def __init__(self, model_path="models/ball.pt", keypoint_model_path="models/keypoint_detector.pt"):
+    def __init__(self, player_model_path="models/player.pt", pitch_model_path="models/Pitch.pt", device=None):
+        self.device = device or DEVICE   # ← FIX: use global GPU device
+        logger.info(f"TrackingService initializing on device: {self.device}")
+        
         # Resolve paths relative to this file
         base_path = Path(__file__).parent
-        self.model_path = str(base_path / model_path)
-        self.keypoint_model_path = str(base_path / keypoint_model_path)
+        self.player_model_path = str(base_path / player_model_path)
+        self.pitch_model_path = str(base_path / pitch_model_path)
+        self.device = device
         
         # Initialize detectors
-        self.player_detector = YoloV5()
-        self.ball_detector = YoloV5(model_path=self.model_path)
+        self.player_detector = SupervisionDetector(model_path=self.player_model_path, device=device)
+        self.pitch_detector = PitchDetector(model_path=self.pitch_model_path, device=device)
+        
+        # Initialize team classifier
+        self.team_classifier = SigLIPTeamClassifier(device=device)
+
+        # Pitch config for projection
+        self.pitch_config = SoccerPitchConfiguration()
 
     def build_match_setup(self, match_key, fps, pixels_to_meters=None):
         if match_key == "chelsea_man_city":
@@ -74,40 +93,55 @@ class TrackingService:
         match.team_possession = initial_possession
         return match, [home, away]
 
+    def resolve_goalkeepers_team_id(self, players: sv.Detections, goalkeepers: sv.Detections) -> np.ndarray:
+        """Assign goalkeepers to teams based on proximity to team centroids."""
+        if len(goalkeepers) == 0: return np.array([])
+        if len(players) == 0: return np.array([0] * len(goalkeepers))
+
+        goalkeepers_xy = goalkeepers.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
+        players_xy = players.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
+        
+        team_0_mask = players.class_id == 0
+        team_1_mask = players.class_id == 1
+        
+        if not np.any(team_0_mask) or not np.any(team_1_mask):
+             return np.array([0] * len(goalkeepers))
+
+        team_0_centroid = players_xy[team_0_mask].mean(axis=0)
+        team_1_centroid = players_xy[team_1_mask].mean(axis=0)
+        
+        goalkeepers_team_id = []
+        for goalkeeper_xy in goalkeepers_xy:
+            dist_0 = np.linalg.norm(goalkeeper_xy - team_0_centroid)
+            dist_1 = np.linalg.norm(goalkeeper_xy - team_1_centroid)
+            goalkeepers_team_id.append(0 if dist_0 < dist_1 else 1)
+
+        return np.array(goalkeepers_team_id)
+
     async def process_video(self, video_path: str, match_key: str = "chelsea_man_city", output_video_path: str = None, skip_frames: int = 1):
         """
         Process a video and return tracking data in JSON-serializable format.
         If output_video_path is provided, writes the annotated video to that path.
         skip_frames: Process every N-th frame to speed up on CPU.
         """
-        video = Video(input_path=video_path)
-        fps = video.video_capture.get(cv2.CAP_PROP_FPS) or 30.0
-        width = int(video.video_capture.get(cv2.CAP_PROP_FRAME_WIDTH))
-        height = int(video.video_capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        video_info = sv.VideoInfo.from_video_path(video_path)
+        fps = video_info.fps
+        width, height = video_info.resolution_wh
         
-        # Auto-calibrate pixels_to_meters
-        pixels_to_meters = auto_calibrate(video_path, verbose=False)
+        # Pixels to meters - keeping the generic fallback for now if auto_calibrate is gone or moved
+        # Original: pixels_to_meters = auto_calibrate(video_path, verbose=False)
+        pixels_to_meters = 0.1 # Default fallback
         
         match, teams = self.build_match_setup(match_key=match_key, fps=fps, pixels_to_meters=pixels_to_meters)
         
-        from .inference.filters import get_filters_for_match
-        filters_for_match = get_filters_for_match(match_key)
-        hsv_classifier = HSVClassifier(filters=filters_for_match)
-        classifier = InertiaClassifier(classifier=hsv_classifier, inertia=20)
-        
-        player_tracker = Tracker(distance_function=mean_euclidean, distance_threshold=250, initialization_delay=3, hit_counter_max=90)
-        ball_tracker = Tracker(distance_function=mean_euclidean, distance_threshold=150, initialization_delay=20, hit_counter_max=2000)
-        motion_estimator = MotionEstimator()
-        tactical_projector = TacticalViewProjector(pixels_to_meters=pixels_to_meters)
+        player_tracker = sv.ByteTrack(frame_rate=fps)
+        ball_tracker = sv.ByteTrack(frame_rate=fps)
         
         # Initialize VideoWriter if output path provided
         video_writer = None
-        temp_output_path = None
         if output_video_path:
-            # We use a temporary file for the initial OpenCV write
-            # because we need to remux it with ffmpeg later to ensure web compatibility
             temp_output_path = output_video_path + ".tmp.mp4"
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v') # mp4v is reliable for writing
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
             video_writer = cv2.VideoWriter(temp_output_path, fourcc, fps, (width, height))
 
         results = {
@@ -115,47 +149,115 @@ class TrackingService:
                 "fps": fps,
                 "match_key": match_key,
                 "pixels_to_meters": pixels_to_meters,
-                "home": {
-                    "name": match.home.name,
-                    "abbr": match.home.abbreviation,
-                    "color": match.home.color
-                },
-                "away": {
-                    "name": match.away.name,
-                    "abbr": match.away.abbreviation,
-                    "color": match.away.color
-                }
+                "home": {"name": match.home.name, "abbr": match.home.abbreviation, "color": match.home.color},
+                "away": {"name": match.away.name, "abbr": match.away.abbreviation, "color": match.away.color}
             },
             "frames": []
         }
         
         import asyncio
+        all_player_crops = []
+        classifier_fitted = False
         
-        # Define the synchronous processing for a single frame
-        def process_single_frame(frame, i, match, teams, player_tracker, ball_tracker, motion_estimator, tactical_projector, classifier):
-            if i == 0:
-                match.reset_distance_tracking()
+        # Generator for frames
+        frame_generator = sv.get_video_frames_generator(video_path)
+        
+        # Ball path history and homography buffer
+        ball_path_raw = []
+        homography_buffer = deque(maxlen=5)
+        
+        for i, frame in enumerate(frame_generator):
+            if i % skip_frames != 0:
+                continue
 
-            # Detections
-            players_det = get_player_detections(self.player_detector, frame)
-            ball_det = get_ball_detections(self.ball_detector, frame)
+            if i % 10 == 0: await asyncio.sleep(0.01)
             
-            # Update trackers
-            coord_transformations = update_motion_estimator(motion_estimator=motion_estimator, detections=players_det + ball_det, frame=frame)
+            # 1. Detection
+            players_sv = self.player_detector.predict(frame)
+            pitch_sv = self.pitch_detector.predict(frame)
             
-            player_track_objects = player_tracker.update(detections=players_det, coord_transformations=coord_transformations)
-            ball_track_objects = ball_tracker.update(detections=ball_det, coord_transformations=coord_transformations)
+            # Assuming models from football_ai.py:
+            BALL_ID = 0
+            GOALKEEPER_ID = 1
+            PLAYER_ID = 2
+            REFEREE_ID = 3
             
-            player_detections = Converter.TrackedObjects_to_Detections(player_track_objects)
-            ball_detections = Converter.TrackedObjects_to_Detections(ball_track_objects)
+            # Extract ball before tracking
+            ball_sv = players_sv[players_sv.class_id == BALL_ID]
             
-            player_detections = classifier.predict_from_detections(detections=player_detections, img=frame)
+            # 2. Tracking
+            players_sv = player_tracker.update_with_detections(players_sv)
+            ball_sv = ball_tracker.update_with_detections(ball_sv)
             
-            ball = get_main_ball(ball_detections)
-            players = Player.from_detections(detections=player_detections, teams=teams)
+            # 3. Homography / Perspective Transformation
+            transformer = None
+            if pitch_sv.confidence is not None and len(pitch_sv.confidence) > 0:
+                filter_mask = pitch_sv.confidence[0] > 0.5
+                frame_ref_points = pitch_sv.xy[0][filter_mask]
+                pitch_ref_points = np.array(self.pitch_config.vertices)[filter_mask]
+                
+                if len(frame_ref_points) >= 4:
+                    transformer = ViewTransformer(source=frame_ref_points, target=pitch_ref_points)
+                    homography_buffer.append(transformer.m)
+            
+            # Use average homography for stability
+            if len(homography_buffer) > 0:
+                stable_transformer = ViewTransformer(source=np.array(self.pitch_config.vertices), target=np.array(self.pitch_config.vertices))
+                stable_transformer.m = np.mean(np.array(homography_buffer), axis=0)
+                
+                # Transform ball path
+                fb_xy = ball_sv.get_anchors_coordinates(sv.Position.BOTTOM_CENTER)
+                pb_xy = stable_transformer.transform_points(points=fb_xy)
+                ball_path_raw.append(pb_xy)
+            else:
+                ball_path_raw.append(np.empty((0, 2), dtype=np.float32))
+
+            # 4. Team Classification Logic
+            if not classifier_fitted:
+                if i < 100: # Collect crops for first 100 frames
+                    crops = [sv.crop_image(frame, xyxy) for xyxy in players_sv.xyxy]
+                    all_player_crops.extend(crops)
+                
+                if i >= 100 and len(all_player_crops) > 10:
+                    self.team_classifier.fit(all_player_crops)
+                    classifier_fitted = True
+                    logger.info("SigLIP Team Classifier fitted.")
+            
+            # Convert sv.Detections to our local Detection compatibility class
+            player_detections = Converter.Supervision_to_Detections(players_sv)
+            
+            # Filter and group detections based on the tracked results
+            ball_detections_sv = players_sv[players_sv.class_id == BALL_ID]
+            goalkeepers_detections_sv = players_sv[players_sv.class_id == GOALKEEPER_ID]
+            players_detections_sv = players_sv[players_sv.class_id == PLAYER_ID]
+            referees_detections_sv = players_sv[players_sv.class_id == REFEREE_ID]
+
+            if classifier_fitted:
+                if len(players_detections_sv) > 0:
+                    crops = [sv.crop_image(frame, xyxy) for xyxy in players_detections_sv.xyxy]
+                    players_detections_sv.class_id = self.team_classifier.predict(crops)
+                
+                if len(goalkeepers_detections_sv) > 0:
+                    goalkeepers_detections_sv.class_id = self.resolve_goalkeepers_team_id(players_detections_sv, goalkeepers_detections_sv)
+            
+            # Convert sv.Detections to our local Detection compatibility class
+            player_detections = Converter.Supervision_to_Detections(players_detections_sv)
+            for det in player_detections:
+                team_idx = det.data.get("class_id", 0)
+                det.data["classification"] = teams[min(team_idx, len(teams)-1)].name
+                
+            gk_detections = Converter.Supervision_to_Detections(goalkeepers_detections_sv)
+            for det in gk_detections:
+                team_idx = det.data.get("class_id", 0)
+                det.data["classification"] = teams[min(team_idx, len(teams)-1)].name
+                
+            all_player_detections = player_detections + gk_detections
+            
+            ball = get_main_ball(Converter.Supervision_to_Detections(ball_sv))
+            players = Player.from_detections(detections=all_player_detections, teams=teams)
             match.update(players, ball, frame=frame)
             
-            # Draw annotations if needed
+            # Draw annotations
             annotated_frame = None
             if output_video_path:
                 pil_frame = PIL.Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
@@ -165,23 +267,60 @@ class TrackingService:
                 
                 pass_list = match.passes
                 if pass_list:
-                    from .soccer.pass_event import Pass
-                    pil_frame = Pass.draw_pass_list(
-                        img=pil_frame, passes=pass_list, coord_transformations=coord_transformations
-                    )
+                    pil_frame = Pass.draw_pass_list(img=pil_frame, passes=pass_list)
                 
                 pil_frame = match.draw_active_tackles(pil_frame, players)
                 pil_frame = match.draw_active_set_piece(pil_frame)
+                
                 annotated_frame = cv2.cvtColor(np.array(pil_frame), cv2.COLOR_RGB2BGR)
+                
+                # Advanced Visualizations from football_ai.py
+                if len(homography_buffer) > 0:
+                    radar_view = draw_pitch(self.pitch_config)
+                    if radar_view is not None:
+                        # 1. Voronoi on radar view
+                        team_0_xy = []
+                        team_1_xy = []
+                        for p in players:
+                            if p.detection:
+                                foot_xy = p.detection.points[1] # [xmax, ymax]
+                                foot_on_pitch = stable_transformer.transform_points(points=np.array([foot_xy]))
+                                if p.team == teams[0]: team_0_xy.append(foot_on_pitch[0])
+                                else: team_1_xy.append(foot_on_pitch[0])
+                        
+                        if len(team_0_xy) > 0 and len(team_1_xy) > 0:
+                            radar_view = draw_pitch_voronoi_diagram(
+                                config=self.pitch_config,
+                                team_1_xy=np.array(team_0_xy),
+                                team_2_xy=np.array(team_1_xy),
+                                team_1_color=sv.Color.from_hex('00BFFF'),
+                                team_2_color=sv.Color.from_hex('FF1493'),
+                                pitch=radar_view
+                            )
+                        
+                        # 2. Draw ball path on radar
+                        if len(ball_path_raw) > 1:
+                            path = [p for p in ball_path_raw if len(p) > 0]
+                            if path:
+                                path_points = [p[0] for p in path]
+                                radar_view = draw_paths_on_pitch(
+                                    config=self.pitch_config,
+                                    paths=[path_points],
+                                    color=sv.Color.WHITE,
+                                    pitch=radar_view
+                                )
+                        
+                        # 3. Overlay radar view on frame (bottom right)
+                        # Ensure radar_view is valid before accessing shape
+                        h_radar, w_radar = radar_view.shape[:2]
+                        radar_h, radar_w = 200, 300
+                        small_radar = cv2.resize(radar_view, (radar_w, radar_h))
+                        annotated_frame[height-radar_h-10:height-10, width-radar_w-10:width-10] = small_radar
 
-            tactical_positions = {}
-            if tactical_projector.try_initialize(frame) and tactical_projector.ready:
-                projections = tactical_projector.project_players(players)
-                for proj in projections:
-                    if proj.player_id is not None and proj.position is not None:
-                        tactical_positions[proj.player_id] = [float(proj.position[0]), float(proj.position[1])]
-            
-            # Prepare frame data
+                if video_writer and annotated_frame is not None:
+                    video_writer.write(annotated_frame)
+
+            # Frame data record
             frame_data = {
                 "frame_index": i,
                 "players": [],
@@ -194,18 +333,9 @@ class TrackingService:
                     "home_pct": int(match.home.get_percentage_possession(match.duration) * 100),
                     "away_pct": int(match.away.get_percentage_possession(match.duration) * 100)
                 },
-                "tactical_positions": make_serializable(tactical_positions),
                 "metrics": {
-                    "home": {
-                        "passes": int(len(match.home.passes)),
-                        "tackles": int(sum(1 for t in match.tackles if t.get('defender_team') == match.home.name)),
-                        "interceptions": int(match.home.interceptions)
-                    },
-                    "away": {
-                        "passes": int(len(match.away.passes)),
-                        "tackles": int(sum(1 for t in match.tackles if t.get('defender_team') == match.away.name)),
-                        "interceptions": int(match.away.interceptions)
-                    }
+                    "home": {"passes": int(len(match.home.passes)), "tackles": 0, "interceptions": int(match.home.interceptions)},
+                    "away": {"passes": int(len(match.away.passes)), "tackles": 0, "interceptions": int(match.away.interceptions)}
                 }
             }
             
@@ -217,39 +347,10 @@ class TrackingService:
                 })
             
             if ball and ball.detection:
-                frame_data["ball"] = {
-                    "position": make_serializable(ball.detection.points[0])
-                }
+                frame_data["ball"] = {"position": make_serializable(ball.detection.points[0])}
                 
-            return frame_data, annotated_frame
-
-        for i, frame in enumerate(video):
-            # Skip frames if requested to speed up on CPU
-            if i % skip_frames != 0:
-                continue
-
-            # Every frame, we yield to the event loop so WebSockets can process ping/pong
-            # On slow CPUs like Hugging Face, we yield a bit longer to ensure stability
-            if i % 5 == 0:
-                await asyncio.sleep(0.01)
-            else:
-                await asyncio.sleep(0.001)
-            
-            # Run the heavy processing in a background thread to keep the event loop responsive
-            frame_data, annotated_frame = await asyncio.to_thread(
-                process_single_frame, 
-                frame, i, match, teams, player_tracker, ball_tracker, 
-                motion_estimator, tactical_projector, classifier
-            )
-            
-            if video_writer and annotated_frame is not None:
-                video_writer.write(annotated_frame)
-            
             results["frames"].append(frame_data)
-            
-            # Optional: limit frames for performance if needed, but making it much larger
-            if i > 5000: 
-                break
+            if i > 5000: break
         
         if video_writer:
             video_writer.release()

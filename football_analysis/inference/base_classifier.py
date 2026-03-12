@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 from typing import Counter, List, Tuple
 
 import cv2
-import norfair
+from .supervision_inference import Detection
 import numpy as np
 import pandas as pd
 
@@ -75,28 +75,28 @@ class BaseClassifier(ABC):
         return df
 
     def predict_from_detections(
-        self, detections: List[norfair.Detection], img: np.ndarray
-    ) -> List[norfair.Detection]:
+        self, detections: List[Detection], img: np.ndarray
+    ) -> List[Detection]:
         """
         Predicts the class of the objects in the image and adds the class in
         detection.data["classification"]
 
         Parameters
         ----------
-        detections : List[norfair.Detection]
+        detections : List[Detection]
             List of detections
         img : np.ndarray
             Image
 
         Returns
         -------
-        List[norfair.Detection]
+        List[Detection]
             List of detections with the class of the objects
         """
         if not all(
-            isinstance(detection, norfair.Detection) for detection in detections
+            isinstance(detection, Detection) for detection in detections
         ):
-            raise TypeError("detections must be a list of norfair.Detection")
+            raise TypeError("detections must be a list of Detection")
 
         box_images = []
 

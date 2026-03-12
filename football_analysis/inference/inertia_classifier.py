@@ -1,7 +1,7 @@
 from typing import List
 
 import numpy as np
-from norfair import Detection
+from .supervision_inference import Detection
 
 from .base_classifier import BaseClassifier
 

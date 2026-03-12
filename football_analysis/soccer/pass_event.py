@@ -20,48 +20,25 @@ class Pass:
         self.draw_abs = AbsolutePath()
 
     def draw(
-        self, img: PIL.Image.Image, coord_transformations: "CoordinatesTransformation"
+        self, img: PIL.Image.Image
     ) -> PIL.Image.Image:
-        """Draw a pass
-
-        Parameters
-        ----------
-        img : PIL.Image.Image
-            Video frame
-        coord_transformations : CoordinatesTransformation
-            coordinates transformation
-
-        Returns
-        -------
-        PIL.Image.Image
-            frame with the new pass
-        """
-        rel_point_start = PathPoint.from_abs_bbox(
-            id=0,
-            abs_point=self.start_ball_bbox,
-            coord_transformations=coord_transformations,
-            color=self.team.color,
+        """Draw a pass in image coordinates"""
+        # Get centers of start and end bboxes
+        start_center = (
+            int((self.start_ball_bbox[0][0] + self.start_ball_bbox[1][0]) / 2),
+            int((self.start_ball_bbox[0][1] + self.start_ball_bbox[1][1]) / 2)
         )
-        rel_point_end = PathPoint.from_abs_bbox(
-            id=1,
-            abs_point=self.end_ball_bbox,
-            coord_transformations=coord_transformations,
-            color=self.team.color,
+        end_center = (
+            int((self.end_ball_bbox[0][0] + self.end_ball_bbox[1][0]) / 2),
+            int((self.end_ball_bbox[0][1] + self.end_ball_bbox[1][1]) / 2)
         )
 
-        new_pass = [rel_point_start, rel_point_end]
+        p1 = PathPoint(id=0, center=start_center, color=self.team.color)
+        p2 = PathPoint(id=1, center=end_center, color=self.team.color)
 
-        pass_filtered = self.draw_abs.filter_points_outside_frame(
-            path=new_pass,
-            width=img.size[0],
-            height=img.size[0],
-            margin=3000,
+        img = self.draw_abs.draw_arrow(
+            img=img, points=[p1, p2], color=self.team.color, width=6, alpha=150
         )
-
-        if len(pass_filtered) == 2:
-            img = self.draw_abs.draw_arrow(
-                img=img, points=pass_filtered, color=self.team.color, width=6, alpha=150
-            )
 
         return img
 
@@ -69,49 +46,14 @@ class Pass:
     def draw_pass_list(
         img: PIL.Image.Image,
         passes: List["Pass"],
-        coord_transformations: "CoordinatesTransformation",
     ) -> PIL.Image.Image:
-        """Draw all the passes
-
-        Parameters
-        ----------
-        img : PIL.Image.Image
-            Video frame
-        passes : List[Pass]
-            Passes list to draw
-        coord_transformations : CoordinatesTransformation
-            Coordinate transformation for the current frame
-
-        Returns
-        -------
-        PIL.Image.Image
-            Drawed frame
-        """
+        """Draw all the passes"""
         for pass_ in passes:
-            img = pass_.draw(img=img, coord_transformations=coord_transformations)
+            img = pass_.draw(img=img)
 
         return img
 
-    def get_relative_coordinates(
-        self, coord_transformations: "CoordinatesTransformation"
-    ) -> tuple:
-        """
-        Print the relative coordinates of a pass
-
-        Parameters
-        ----------
-        coord_transformations : CoordinatesTransformation
-            Coordinates transformation
-
-        Returns
-        -------
-        tuple
-            (start, end) of the pass with relative coordinates
-        """
-        relative_start = coord_transformations.abs_to_rel(self.start_ball_bbox)
-        relative_end = coord_transformations.abs_to_rel(self.end_ball_bbox)
-
-        return (relative_start, relative_end)
+    # Removed get_relative_coordinates as we are not using coord_transformations for now
 
     def get_center(self, points: np.array) -> tuple:
         """
@@ -179,25 +121,11 @@ class Pass:
 
         return f"Start: {relative_start_round}, End: {relative_end_round}, Team: {team_name}"
 
-    def tostring(self, coord_transformations: "CoordinatesTransformation") -> str:
+    def tostring(self) -> str:
         """
-        Get a string with the relative coordinates of this pass
-
-        Parameters
-        ----------
-        coord_transformations : CoordinatesTransformation
-            Coordinates transformation
-
-        Returns
-        -------
-        str
-            string with the relative coordinates
+        Get a string with the coordinates of this pass
         """
-        relative_start, relative_end = self.get_relative_coordinates(
-            coord_transformations
-        )
-
-        return self.generate_output_pass(relative_start, relative_end, self.team.name)
+        return self.generate_output_pass(self.start_ball_bbox, self.end_ball_bbox, self.team.name)
 
     def __str__(self):
         return self.generate_output_pass(
